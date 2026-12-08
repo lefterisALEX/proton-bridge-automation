@@ -19,7 +19,7 @@ left in place. Safely dry-runs by default.
 - `docker-compose.yml` — runs Proton Mail Bridge (`dancwilliams/protonmail-bridge`, multi-arch) + the hourly job container
 - `Dockerfile.jobs` — image for the periodic job (runs all three scripts hourly)
 - `scripts/run_hourly.sh` — the hourly sequence (labeled mover, unlabeled mover, forwarder)
-- `scripts/job-loop.sh` — container entrypoint that runs the sequence on the hour
+- `scripts/job-loop.sh` — container entrypoint that runs the sequence on a schedule (hourly by default; configurable via `PMB_RUN_INTERVAL_SECONDS`)
 - `scripts/bridge-init.sh` — one-time interactive login to the bridge
 - `scripts/bridge-start.sh` — start the bridge daemon
 - `.env.example` — copy to `.env` and fill in
@@ -218,8 +218,17 @@ which the bridge's socat helpers forward to its local 1143/1025.
 The `forward` and `todo` labels are listed in `PMB_KEEP_LABELS`, so step 1 does
 not archive queued mail before steps 3 and 4 drain it.
 
+The schedule is configurable via `.env`:
+
+- `PMB_RUN_INTERVAL_SECONDS` — seconds between runs (default `3600`, i.e. hourly).
+- `PMB_RUN_ALIGN` — `1` (default) aligns runs to the interval boundary on the
+  wall clock (on the hour for 3600); `0` runs every interval from the previous
+  run.
+
+The first run always happens immediately on container start.
+
 ```bash
-docker compose up -d --build protonmail-jobs   # start (runs immediately, then hourly)
+docker compose up -d --build protonmail-jobs   # start (runs immediately, then on schedule)
 docker logs -f protonmail-jobs                 # watch it
 docker compose restart protonmail-jobs         # force an immediate run
 ```
