@@ -51,7 +51,7 @@ import unlabeled_mover as um
 
 log = logging.getLogger("todoist_sync")
 
-TODOIST_API = "https://api.todoist.com/rest/v2"
+TODOIST_API = "https://api.todoist.com/api/v1"
 
 
 def fetch_headers(M: imaplib.IMAP4, mailbox: str, uid: int) -> email.message.Message:
@@ -145,20 +145,21 @@ def api_request(token: str, method: str, path: str, payload: dict | None = None)
 
 
 def resolve_project_id(token: str, project: str) -> str | None:
-    """Map a project name to its id; pass through if it is already an id.
+    """Map a project name to its id; pass through if it looks like an id.
 
     Returns None for the Inbox (Todoist treats a missing project_id as Inbox).
+    The v1 API paginates GET /projects as {"results": [...], "next_cursor": ...}.
     """
     if not project or project.lower() == "inbox":
         return None
-    if project.isdigit():
-        return project
-    projects = api_request(token, "GET", "/projects")
+    response = api_request(token, "GET", "/projects")
+    projects = response.get("results", []) if isinstance(response, dict) else response
     wanted = project.strip().lower()
     for item in projects:
         if item.get("name", "").strip().lower() == wanted:
             return item["id"]
-    raise RuntimeError(f"Todoist project {project!r} not found")
+    # Not a known project name; assume the caller passed an id directly.
+    return project
 
 
 def create_task(
