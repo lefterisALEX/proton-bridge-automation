@@ -11,6 +11,7 @@ left in place. Safely dry-runs by default.
 - `python/unlabeled_mover.py` — the mover (pure Python stdlib, no dependencies)
 - `python/labeled_mover.py` — moves labeled INBOX mail to `Archive` (except protected labels)
 - `python/erasmus_forwarder.py` — drains a Sieve-applied label queue, forwarding each message and removing the label
+- `python/todoist_sync.py` — drains a Sieve-applied label queue, creating a Todoist task per message and removing the label
 - `sieve/` — **not in this repo**: your personal Sieve filters live in a separate
   private repo, [`lefterisALEX/proton-bridge-sieve`](https://github.com/lefterisALEX/proton-bridge-sieve)
   (`labels.sieve`, `expiration.sieve`, `trash-newsletters.sieve`). Clone it
@@ -129,11 +130,13 @@ Settings -> All settings -> Proton Mail -> Filters. Paste each of
 ./python/unlabeled_mover.py   # what would move out of INBOX
 ./python/labeled_mover.py     # what would be archived
 ./python/erasmus_forwarder.py # what would be forwarded
+./python/todoist_sync.py      # what would become a Todoist task
 
 # Then run for real, or just let the hourly container do it:
 ./python/unlabeled_mover.py --move
 ./python/labeled_mover.py --move
 ./python/erasmus_forwarder.py --send
+./python/todoist_sync.py --send
 ```
 
 Done — the `protonmail-jobs` container now handles the movers and the forwarder
@@ -165,6 +168,39 @@ Configure with `PMB_FORWARD_TO`, `PMB_FORWARD_LABEL`, `PMB_SMTP_HOST`,
 `PMB_SMTP_PORT`, `PMB_FORWARD_FROM`, or the matching CLI flags. The queue label
 is created automatically once `sieve/labels.sieve` references it.
 
+## Turning queued mail into Todoist tasks (`python/todoist_sync.py`)
+
+Same queue idea as the forwarder, but the destination is [Todoist](https://todoist.com):
+have the Sieve filter apply a label (default `todo`) to mail you need to act on,
+then let this script create one task per message and remove the label. The mail
+stays in INBOX (a label, not a folder), so it is never archived away from you —
+but unlike a plain folder it also shows up as a task you can schedule.
+
+The task text is the email subject; the description carries the sender, date, and
+the correlation id (Message-ID / X-Pm-Gluon-Id). After the task is created the
+mail is moved out of the queue label into a persistent label (default
+`action_required`) rather than being left unlabeled, so it stays in INBOX as a
+visible "needs action" marker and is neither archived nor swept into
+`Folders/Unlabeled`. Set `PMB_TODOIST_KEEP` to another label, or empty to just
+clear the queue label. Re-runs only handle new arrivals.
+
+```bash
+# Dry run: shows what would become a task.
+./python/todoist_sync.py
+
+# Actually create the tasks and remove the "todo" label.
+./python/todoist_sync.py --send
+```
+
+Get an API token from Todoist: **Settings -> Integrations -> Developer -> API
+token**, and set `PMB_TODOIST_TOKEN`. Configure the destination with
+`PMB_TODOIST_PROJECT` (a project name, a project id, or `Inbox`),
+`PMB_TODOIST_PRIORITY` (1-4), `PMB_TODOIST_DUE` (`today`, `tomorrow`, or
+`YYYY-MM-DD`), the queue label with `PMB_TODOIST_LABEL`, and the label mail is
+moved into after the task is created with `PMB_TODOIST_KEEP` (default
+`action_required`). Add the queue label and the keep label to `PMB_KEEP_LABELS`
+so neither is archived before the script runs.
+
 ## Periodic job (Docker)
 
 `protonmail-jobs` runs the hourly sequence inside the compose network, so it
@@ -177,9 +213,10 @@ which the bridge's socat helpers forward to its local 1143/1025.
 1. `python/labeled_mover.py --move` — archives labeled INBOX mail
 2. `python/unlabeled_mover.py --move` — sweeps unlabeled INBOX mail
 3. `python/erasmus_forwarder.py --send` — drains the `forward` queue
+4. `python/todoist_sync.py --send` — drains the `todo` queue into Todoist
 
-The `forward` label is listed in `PMB_KEEP_LABELS`, so step 1 does not archive
-queued mail before step 3 forwards it.
+The `forward` and `todo` labels are listed in `PMB_KEEP_LABELS`, so step 1 does
+not archive queued mail before steps 3 and 4 drain it.
 
 ```bash
 docker compose up -d --build protonmail-jobs   # start (runs immediately, then hourly)
